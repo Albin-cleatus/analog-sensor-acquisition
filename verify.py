@@ -31,11 +31,21 @@ SAMPLE_RATE = 4000.0
 PASSBAND_HZ = 100.0
 NYQUIST_HZ = SAMPLE_RATE / 2
 ALIAS_INTERFERER_HZ = SAMPLE_RATE - PASSBAND_HZ
+ALIAS_INTERFERER_PEAK_V = 0.1
+ADC_REFERENCE_V = 3.3
+ADC_BITS = 12
+ADC_LSB_V = ADC_REFERENCE_V / (2 ** ADC_BITS)
+MAX_ALIAS_LSB = 4.0
 MAX_PASSBAND_LOSS_DB = 0.65
 MIN_NYQUIST_ATTENUATION_DB = 26.0
 MAX_COMPLEX_ERROR = 1e-7
 MAX_DC_ERROR_V = 1e-7
 DECK = Path(__file__).resolve().parent / "spice" / "anti_alias.cir"
+ACQUISITION_DECK = DECK.with_name("adc_acquisition.cir")
+ACQUISITION_STEP_V = 2.4
+ACQUISITION_RESISTANCE_OHM = 1000.0
+ACQUISITION_CAPACITANCE_F = 20e-12
+ACQUISITION_TRACK_S = 200e-9
 
 
 def response(frequency_hz, components=NOMINAL):
@@ -99,6 +109,8 @@ def analyze_case(label, components, executable="ngspice"):
     passband_loss = attenuation_db(ac[PASSBAND_HZ])
     nyquist_attenuation = attenuation_db(ac[NYQUIST_HZ])
     alias_attenuation = attenuation_db(ac[ALIAS_INTERFERER_HZ])
+    alias_peak_v = ALIAS_INTERFERER_PEAK_V * abs(ac[ALIAS_INTERFERER_HZ])
+    alias_peak_lsb = alias_peak_v / ADC_LSB_V
     dc_error = max(abs(output - GAIN * voltage) for voltage, output in dc)
     summary = {
         "case": label,
@@ -106,15 +118,59 @@ def analyze_case(label, components, executable="ngspice"):
         "passband_loss_db": passband_loss,
         "nyquist_attenuation_db": nyquist_attenuation,
         "alias_3900hz_attenuation_db": alias_attenuation,
+        "alias_peak_v": alias_peak_v,
+        "alias_peak_lsb": alias_peak_lsb,
         "analytic_passband_loss_db": attenuation_db(response(PASSBAND_HZ, components)),
         "analytic_nyquist_attenuation_db": attenuation_db(response(NYQUIST_HZ, components)),
         "maximum_complex_gain_error": max(errors),
         "maximum_dc_error_v": dc_error,
         "passes": (passband_loss <= MAX_PASSBAND_LOSS_DB
                    and nyquist_attenuation >= MIN_NYQUIST_ATTENUATION_DB
+                   and alias_peak_lsb <= MAX_ALIAS_LSB
                    and max(errors) <= MAX_COMPLEX_ERROR and dc_error <= MAX_DC_ERROR_V),
     }
     return summary, ac
+
+
+def acquisition_response(time_s):
+    """One-pole settling of an initially discharged sampling capacitor."""
+    tau = ACQUISITION_RESISTANCE_OHM * ACQUISITION_CAPACITANCE_F
+    return -ACQUISITION_STEP_V * math.expm1(-time_s / tau)
+
+
+def verify_acquisition(executable="ngspice"):
+    """Conditional worst-step experiment for an ideal ADC track path."""
+    with tempfile.TemporaryDirectory(prefix="adc-settling-") as work:
+        directory = Path(work)
+        deck = directory / ACQUISITION_DECK.name
+        shutil.copyfile(ACQUISITION_DECK, deck)
+        run = subprocess.run([executable, "-b", deck.name], cwd=directory,
+                             capture_output=True, text=True, timeout=30, check=False)
+        if run.returncode or not (directory / "acquisition.dat").exists():
+            raise RuntimeError(f"ngspice acquisition simulation failed:\n{run.stdout}\n{run.stderr}")
+        rows = _read_vectors(directory / "acquisition.dat", 2)
+    final_time, final_voltage = rows[-1]
+    if not math.isclose(final_time, ACQUISITION_TRACK_S, rel_tol=1e-8):
+        raise ValueError("Acquisition experiment did not reach the specified track duration.")
+    residual_lsb = abs(ACQUISITION_STEP_V - final_voltage) / ADC_LSB_V
+    analytical_residual_lsb = abs(ACQUISITION_STEP_V - acquisition_response(final_time)) / ADC_LSB_V
+    max_error_v = max(abs(voltage - acquisition_response(time)) for time, voltage in rows)
+    result = {
+        "step_v": ACQUISITION_STEP_V,
+        "track_resistance_ohm": ACQUISITION_RESISTANCE_OHM,
+        "sample_capacitance_f": ACQUISITION_CAPACITANCE_F,
+        "track_time_s": ACQUISITION_TRACK_S,
+        "analytical_half_lsb_time_s": (ACQUISITION_RESISTANCE_OHM * ACQUISITION_CAPACITANCE_F
+                                        * math.log(ACQUISITION_STEP_V / (0.5 * ADC_LSB_V))),
+        "maximum_residual_lsb": 0.5,
+        "simulated_residual_lsb": residual_lsb,
+        "analytical_residual_lsb": analytical_residual_lsb,
+        "maximum_waveform_error_v": max_error_v,
+        "pass": residual_lsb <= 0.5 and max_error_v <= 1e-5,
+    }
+    trace = [{"time_s": time, "spice_voltage_v": voltage,
+              "analytical_voltage_v": acquisition_response(time)} for time, voltage in rows]
+    return result, trace
 
 
 def verify(executable="ngspice"):
@@ -144,6 +200,11 @@ def verify(executable="ngspice"):
         "worst_passband_loss_db": max(case["passband_loss_db"] for case in measurements),
         "worst_nyquist_attenuation_db": min(case["nyquist_attenuation_db"] for case in measurements),
         "minimum_3900hz_alias_attenuation_db": min(case["alias_3900hz_attenuation_db"] for case in measurements),
+        "assumed_alias_interferer_peak_v": ALIAS_INTERFERER_PEAK_V,
+        "adc_lsb_v": ADC_LSB_V,
+        "maximum_allowed_alias_lsb": MAX_ALIAS_LSB,
+        "worst_alias_peak_v": max(case["alias_peak_v"] for case in measurements),
+        "worst_alias_peak_lsb": max(case["alias_peak_lsb"] for case in measurements),
         "maximum_complex_gain_error": max(case["maximum_complex_gain_error"] for case in measurements),
         "maximum_dc_error_v": max(case["maximum_dc_error_v"] for case in measurements),
         "all_pass": all(case["passes"] for case in measurements),
@@ -166,10 +227,14 @@ def main():
     if not shutil.which(args.ngspice):
         parser.error("ngspice executable was not found")
     summary, measurements, sweep = verify(args.ngspice)
+    acquisition, acquisition_trace = verify_acquisition(args.ngspice)
+    summary["adc_acquisition_study"] = acquisition
+    summary["all_pass"] &= acquisition["pass"]
     args.output.mkdir(exist_ok=True, parents=True)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     _write_csv(args.output / "corners.csv", measurements)
     _write_csv(args.output / "ac_sweep.csv", sweep)
+    _write_csv(args.output / "acquisition.csv", acquisition_trace)
     print(json.dumps(summary, indent=2))
     return 0 if summary["all_pass"] else 1
 

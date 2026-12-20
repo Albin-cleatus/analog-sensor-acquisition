@@ -19,6 +19,8 @@ A two-pole analog low-pass front-end design for a slow sensor sampled by a 4 ksa
 | Passband attenuation relative to DC gain | ≤ 0.65 dB through 100 Hz |
 | Stopband attenuation relative to DC gain | ≥ 26 dB from 2 kHz |
 | Illustrative ADC | 0–3.3 V, 12-bit |
+| Conditional interferer budget | 100 mV peak at 3.9 kHz aliases to ≤ 4 ADC LSB peak |
+| Conditional ADC track settling | ≤ 0.5 LSB at end of a 200 ns track interval |
 
 The 2 V/V gain maps the sensor's nominal voltage range to 0–2.4 V and leaves 0.9 V from its upper endpoint to the reference rail. Ideal DC gain is checked by sweeping the sensor source over its range. Practical output swing, ADC input current and settling require device-specific validation.
 
@@ -59,7 +61,8 @@ Results below were generated with ngspice 42 and Python 3.12 using 2,000 AC poin
 |---|---:|---:|---:|---|
 | Passband attenuation at 100 Hz | 0.519 dB | 0.585 dB | ≤ 0.65 dB | Pass |
 | Attenuation at 2 kHz | 28.177 dB | 27.115 dB | ≥ 26 dB | Pass |
-| Attenuation at 3.9 kHz | 39.525 dB | 38.430 dB | Report only | Measured |
+| Attenuation at 3.9 kHz | 39.525 dB | 38.430 dB | Reported | Measured |
+| 100 mV interferer alias at 100 Hz | 2.622 LSB | 2.974 LSB | ≤ 4 LSB | Pass |
 | Absolute complex gain error | 5.87 × 10⁻⁹ V/V | 6.81 × 10⁻⁹ V/V | ≤ 10⁻⁷ V/V | Pass |
 | DC transfer error | 0 V | 0 V | ≤ 10⁻⁷ V | Pass |
 
@@ -67,7 +70,18 @@ All 33 cases passed the stated numerical and frequency-response requirements. Th
 
 ### Aliasing implication
 
-At 4 ksample/s, a 3.9 kHz interferer folds to 100 Hz. In the least attenuating tolerance corner, a 100 mV-peak sensor interferer produces about 2.4 mV-peak at the ADC input (including the DC gain of two). For an ideal 3.3 V, 12-bit ADC the code width is 0.806 mV, so this alias could be approximately three LSB in amplitude. A more demanding error budget would require stronger attenuation, reduced interfering amplitude, or a higher sampling rate combined with digital filtering and decimation.
+At 4 ksample/s, 3.9 kHz is the lowest frequency above Nyquist that folds into the DC–100 Hz sensor band. In the least attenuating tolerance corner, a 100 mV-peak sensor interferer produces 2.396 mV-peak at the ADC input (including the DC gain of two). For an ideal 3.3 V, 12-bit ADC the code width is 0.806 mV, so the worst alias amplitude is 2.974 LSB. The conditional acceptance limit is 4 LSB (3.223 mV peak). More demanding error budgets, larger interferers or multiple interferers require stronger attenuation, reduced interfering amplitude, or a higher sampling rate combined with digital filtering and decimation.
+
+### Conditional ADC track settling experiment
+
+A separate [transient SPICE circuit](spice/adc_acquisition.cir) investigates an already-settled ideal driver connected to an initially discharged 20 pF ADC sampling capacitor through 1 kΩ (assumed total driver isolation plus switch resistance), for a 200 ns track interval. The 2.4 V transition spans the sensor circuit's entire output range. The single-pole time constant is 20 ns and the predicted capacitor voltage is `2.4 × (1 − exp(−t / 20 ns))`. This yields 173.85 ns to enter the half-LSB error bound.
+
+| Settling result | Simulated | Analytical | Requirement |
+|---|---:|---:|---:|
+| Error at 200 ns | 0.13524 LSB | 0.13524 LSB | ≤ 0.5 LSB |
+| Max voltage difference over the trace | 1.783 μV | — | ≤ 10 μV |
+
+The conditional track study passes; its complete trace is in [acquisition.csv](results/acquisition.csv). Actual ADC input and driver settling parameters must be selected and verified on the implemented circuit. The front-end's slower RC signal response and a practical amplifier's finite bandwidth, output impedance and stability can add error beyond this simplified acquisition path.
 
 ## Reproduce
 
@@ -98,7 +112,7 @@ The CI workflow runs all tests, regenerates the tables and plot, and publishes t
 ## Engineering limitations
 
 - This is an ideal-buffer design study. Finite gain, bandwidth, slew rate, noise, bias current and rail headroom of a selected op-amp are outside the model.
-- A SAR ADC's input capacitance and switched sampling load may change settling behavior. Real acquisition time, kickback and stability must be evaluated against the selected ADC and buffer datasheets.
+- The separate ADC settling study uses an assumed track resistance and capacitance with an ideal settled voltage source. Real ADC acquisition time, sampling kickback, dynamic drive and stability must be evaluated against the selected ADC and buffer datasheets.
 - No component temperature drift, ESR, parasitics, PCB layout or electromagnetic coupling is modeled. The tolerance analysis assumes independent bounded values and applies only to the stated component ranges.
 - The simulation evaluates linear transfer and ideal DC mapping. PCB construction, instrument measurements and product qualification remain future work.
 

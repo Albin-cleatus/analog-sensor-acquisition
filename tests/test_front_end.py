@@ -2,9 +2,10 @@ import math
 import shutil
 import unittest
 
-from verify import (GAIN, MAX_COMPLEX_ERROR, MAX_DC_ERROR_V, MAX_PASSBAND_LOSS_DB,
-                    MIN_NYQUIST_ATTENUATION_DB, NOMINAL, attenuation_db,
-                    corners, response, verify)
+from verify import (ADC_LSB_V, GAIN, MAX_ALIAS_LSB, MAX_COMPLEX_ERROR, MAX_DC_ERROR_V,
+                    MAX_PASSBAND_LOSS_DB, MIN_NYQUIST_ATTENUATION_DB, NOMINAL,
+                    acquisition_response, attenuation_db, corners, response, verify,
+                    verify_acquisition)
 
 
 class AnalyticTests(unittest.TestCase):
@@ -17,6 +18,12 @@ class AnalyticTests(unittest.TestCase):
         self.assertAlmostEqual(attenuation_db(response(first_cutoff)), expected_loss)
         self.assertAlmostEqual(attenuation_db(response(100)), 0.5192584958, places=8)
         self.assertAlmostEqual(attenuation_db(response(2000)), 28.176612424, places=8)
+
+    def test_acquisition_analytical_time_constant(self):
+        self.assertEqual(acquisition_response(0), 0)
+        self.assertAlmostEqual(acquisition_response(20e-9), 2.4 * (1 - math.exp(-1)))
+        residual = (2.4 - acquisition_response(200e-9)) / ADC_LSB_V
+        self.assertAlmostEqual(residual, 0.1352422635, places=8)
 
     def test_unique_corner_bounds_and_monotonicity(self):
         parts = list(corners())
@@ -43,9 +50,19 @@ class SpiceTests(unittest.TestCase):
         self.assertEqual(min(cases, key=lambda case: case["nyquist_attenuation_db"])["case"], "LLLLL")
         self.assertLessEqual(summary["worst_passband_loss_db"], MAX_PASSBAND_LOSS_DB)
         self.assertGreaterEqual(summary["worst_nyquist_attenuation_db"], MIN_NYQUIST_ATTENUATION_DB)
+        self.assertLessEqual(summary["worst_alias_peak_lsb"], MAX_ALIAS_LSB)
+        self.assertAlmostEqual(summary["worst_alias_peak_lsb"], 2.97438693, places=6)
         self.assertLessEqual(summary["maximum_complex_gain_error"], MAX_COMPLEX_ERROR)
         self.assertLessEqual(summary["maximum_dc_error_v"], MAX_DC_ERROR_V)
         self.assertTrue(summary["all_pass"])
+
+    def test_acquisition_spice_vs_rc_model(self):
+        summary, trace = verify_acquisition()
+        self.assertGreater(len(trace), 100)
+        self.assertLess(summary["analytical_half_lsb_time_s"], summary["track_time_s"])
+        self.assertLessEqual(summary["simulated_residual_lsb"], 0.5)
+        self.assertAlmostEqual(summary["simulated_residual_lsb"], summary["analytical_residual_lsb"], places=5)
+        self.assertTrue(summary["pass"])
 
 
 if __name__ == "__main__":
