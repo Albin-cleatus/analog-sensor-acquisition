@@ -1,0 +1,13 @@
+{
+  "cases": 33,
+  "tolerance_corners": 32,
+  "ac_points_per_case": 2000,
+  "maximum_allowed_passband_loss_db": 0.65,
+  "minimum_required_nyquist_attenuation_db": 26.0,
+  "worst_passband_loss_db": 0.5845800968807494,
+  "worst_nyquist_attenuation_db": 27.11511549225003,
+  "minimum_3900hz_alias_attenuation_db": 38.42957079188786,
+  "maximum_complex_gain_error": 6.8127727269408026e-09,
+  "maximum_dc_error_v": 0.0,
+  "all_pass": true
+}

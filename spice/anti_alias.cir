@@ -1,0 +1,20 @@
+* Buffered two-pole low-pass acquisition front end (ideal buffers)
+.param RS=100 R1=3900 C1=1e-07 R2=3900 C2=1e-07
+Vsig sensor 0 DC 0 AC 1
+Rsource sensor input {RS}
+Rfirst input p1 {R1}
+Cfirst p1 0 {C1}
+Ebuffer buffer 0 p1 0 1
+Rsecond buffer p2 {R2}
+Csecond p2 0 {C2}
+Egain adc 0 p2 0 2
+.control
+set wr_singlescale
+set wr_vecnames
+ac lin 2000 10 20000
+wrdata response.dat vr(adc) vi(adc)
+dc Vsig 0 1.2 0.1
+wrdata dc.dat v(adc)
+quit
+.endc
+.end

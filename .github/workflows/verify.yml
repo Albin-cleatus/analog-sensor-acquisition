@@ -1,0 +1,21 @@
+name: Analog verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ngspice
+      - run: python -m unittest discover -s tests -v
+      - run: python verify.py --output verified
+      - run: python -m pip install -r requirements-plot.txt
+      - run: python plot.py --input verified/ac_sweep.csv --output verified/response.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: analog-verification-results
+          path: verified/
