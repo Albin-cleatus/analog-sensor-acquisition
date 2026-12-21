@@ -46,6 +46,8 @@ ACQUISITION_STEP_V = 2.4
 ACQUISITION_RESISTANCE_OHM = 1000.0
 ACQUISITION_CAPACITANCE_F = 20e-12
 ACQUISITION_TRACK_S = 200e-9
+ACQUISITION_CORNER_TRACK_S = 280e-9
+ACQUISITION_R_C_TOLERANCE = 0.20
 
 
 def response(frequency_hz, components=NOMINAL):
@@ -132,35 +134,52 @@ def analyze_case(label, components, executable="ngspice"):
     return summary, ac
 
 
-def acquisition_response(time_s):
+def acquisition_response(time_s, resistance_ohm=ACQUISITION_RESISTANCE_OHM,
+                         capacitance_f=ACQUISITION_CAPACITANCE_F):
     """One-pole settling of an initially discharged sampling capacitor."""
-    tau = ACQUISITION_RESISTANCE_OHM * ACQUISITION_CAPACITANCE_F
+    tau = resistance_ohm * capacitance_f
     return -ACQUISITION_STEP_V * math.expm1(-time_s / tau)
 
 
-def verify_acquisition(executable="ngspice"):
+def verify_acquisition(executable="ngspice", *, resistance_ohm=ACQUISITION_RESISTANCE_OHM,
+                       capacitance_f=ACQUISITION_CAPACITANCE_F, track_s=ACQUISITION_TRACK_S):
     """Conditional worst-step experiment for an ideal ADC track path."""
+    if not all(math.isfinite(value) and value > 0 for value in (resistance_ohm, capacitance_f, track_s)):
+        raise ValueError("Acquisition resistance, capacitance and track duration must be finite and positive.")
+    template = ACQUISITION_DECK.read_text(encoding="utf-8")
+    substitutions = {
+        "Rtrack ideal sample 1k": f"Rtrack ideal sample {resistance_ohm:.12g}",
+        "Csample sample 0 20p IC=0": f"Csample sample 0 {capacitance_f:.12g} IC=0",
+        "tran 0.1n 200n 0 0.1n uic": f"tran 0.1n {track_s:.12g} 0 0.1n uic",
+    }
+    for original, replacement in substitutions.items():
+        if template.count(original) != 1:
+            raise ValueError(f"Acquisition deck no longer contains expected source line {original!r}")
+        template = template.replace(original, replacement)
     with tempfile.TemporaryDirectory(prefix="adc-settling-") as work:
         directory = Path(work)
         deck = directory / ACQUISITION_DECK.name
-        shutil.copyfile(ACQUISITION_DECK, deck)
+        deck.write_text(template, encoding="utf-8")
         run = subprocess.run([executable, "-b", deck.name], cwd=directory,
                              capture_output=True, text=True, timeout=30, check=False)
         if run.returncode or not (directory / "acquisition.dat").exists():
             raise RuntimeError(f"ngspice acquisition simulation failed:\n{run.stdout}\n{run.stderr}")
         rows = _read_vectors(directory / "acquisition.dat", 2)
     final_time, final_voltage = rows[-1]
-    if not math.isclose(final_time, ACQUISITION_TRACK_S, rel_tol=1e-8):
+    if not math.isclose(final_time, track_s, rel_tol=1e-8):
         raise ValueError("Acquisition experiment did not reach the specified track duration.")
     residual_lsb = abs(ACQUISITION_STEP_V - final_voltage) / ADC_LSB_V
-    analytical_residual_lsb = abs(ACQUISITION_STEP_V - acquisition_response(final_time)) / ADC_LSB_V
-    max_error_v = max(abs(voltage - acquisition_response(time)) for time, voltage in rows)
+    def analytical_voltage(time):
+        return acquisition_response(time, resistance_ohm, capacitance_f)
+
+    analytical_residual_lsb = abs(ACQUISITION_STEP_V - analytical_voltage(final_time)) / ADC_LSB_V
+    max_error_v = max(abs(voltage - analytical_voltage(time)) for time, voltage in rows)
     result = {
         "step_v": ACQUISITION_STEP_V,
-        "track_resistance_ohm": ACQUISITION_RESISTANCE_OHM,
-        "sample_capacitance_f": ACQUISITION_CAPACITANCE_F,
-        "track_time_s": ACQUISITION_TRACK_S,
-        "analytical_half_lsb_time_s": (ACQUISITION_RESISTANCE_OHM * ACQUISITION_CAPACITANCE_F
+        "track_resistance_ohm": resistance_ohm,
+        "sample_capacitance_f": capacitance_f,
+        "track_time_s": track_s,
+        "analytical_half_lsb_time_s": (resistance_ohm * capacitance_f
                                         * math.log(ACQUISITION_STEP_V / (0.5 * ADC_LSB_V))),
         "maximum_residual_lsb": 0.5,
         "simulated_residual_lsb": residual_lsb,
@@ -169,8 +188,45 @@ def verify_acquisition(executable="ngspice"):
         "pass": residual_lsb <= 0.5 and max_error_v <= 1e-5,
     }
     trace = [{"time_s": time, "spice_voltage_v": voltage,
-              "analytical_voltage_v": acquisition_response(time)} for time, voltage in rows]
+              "analytical_voltage_v": analytical_voltage(time)} for time, voltage in rows]
     return result, trace
+
+
+def verify_acquisition_corners(executable="ngspice"):
+    """Evaluate the original and revised track intervals at independent R/C corners."""
+    corners = []
+    for r_sign, c_sign in itertools.product((-1, 1), repeat=2):
+        r = ACQUISITION_RESISTANCE_OHM * (1 + r_sign * ACQUISITION_R_C_TOLERANCE)
+        c = ACQUISITION_CAPACITANCE_F * (1 + c_sign * ACQUISITION_R_C_TOLERANCE)
+        baseline, _ = verify_acquisition(executable, resistance_ohm=r, capacitance_f=c)
+        revised, _ = verify_acquisition(executable, resistance_ohm=r, capacitance_f=c,
+                                        track_s=ACQUISITION_CORNER_TRACK_S)
+        corners.append({
+            "case": ("H" if r_sign > 0 else "L") + ("H" if c_sign > 0 else "L"),
+            "track_resistance_ohm": r, "sample_capacitance_f": c,
+            "half_lsb_time_s": revised["analytical_half_lsb_time_s"],
+            "baseline_residual_lsb": baseline["simulated_residual_lsb"],
+            "baseline_analytical_residual_lsb": baseline["analytical_residual_lsb"],
+            "baseline_pass": baseline["pass"],
+            "revised_residual_lsb": revised["simulated_residual_lsb"],
+            "revised_analytical_residual_lsb": revised["analytical_residual_lsb"],
+            "revised_pass": revised["pass"],
+            "maximum_waveform_error_v": max(baseline["maximum_waveform_error_v"],
+                                            revised["maximum_waveform_error_v"]),
+        })
+    summary = {
+        "corners": len(corners),
+        "independent_r_c_tolerance_fraction": ACQUISITION_R_C_TOLERANCE,
+        "baseline_track_s": ACQUISITION_TRACK_S,
+        "revised_track_s": ACQUISITION_CORNER_TRACK_S,
+        "worst_half_lsb_time_s": max(row["half_lsb_time_s"] for row in corners),
+        "baseline_worst_residual_lsb": max(row["baseline_residual_lsb"] for row in corners),
+        "baseline_passed": sum(row["baseline_pass"] for row in corners),
+        "revised_worst_residual_lsb": max(row["revised_residual_lsb"] for row in corners),
+        "revised_passed": sum(row["revised_pass"] for row in corners),
+        "pass": all(row["revised_pass"] and row["maximum_waveform_error_v"] <= 1e-5 for row in corners),
+    }
+    return summary, corners
 
 
 def verify(executable="ngspice"):
@@ -228,13 +284,16 @@ def main():
         parser.error("ngspice executable was not found")
     summary, measurements, sweep = verify(args.ngspice)
     acquisition, acquisition_trace = verify_acquisition(args.ngspice)
+    acquisition_corners, acquisition_corner_rows = verify_acquisition_corners(args.ngspice)
     summary["adc_acquisition_study"] = acquisition
-    summary["all_pass"] &= acquisition["pass"]
+    summary["adc_acquisition_corner_study"] = acquisition_corners
+    summary["all_pass"] &= acquisition["pass"] and acquisition_corners["pass"]
     args.output.mkdir(exist_ok=True, parents=True)
     (args.output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     _write_csv(args.output / "corners.csv", measurements)
     _write_csv(args.output / "ac_sweep.csv", sweep)
     _write_csv(args.output / "acquisition.csv", acquisition_trace)
+    _write_csv(args.output / "acquisition_corners.csv", acquisition_corner_rows)
     print(json.dumps(summary, indent=2))
     return 0 if summary["all_pass"] else 1
 

@@ -20,7 +20,7 @@ A two-pole analog low-pass front-end design for a slow sensor sampled by a 4 ksa
 | Stopband attenuation relative to DC gain | ≥ 26 dB from 2 kHz |
 | Illustrative ADC | 0–3.3 V, 12-bit |
 | Conditional interferer budget | 100 mV peak at 3.9 kHz aliases to ≤ 4 ADC LSB peak |
-| Conditional ADC track settling | ≤ 0.5 LSB at end of a 200 ns track interval |
+| Conditional ADC track settling | ≤ 0.5 LSB at 200 ns nominal or 280 ns across assumed track R/C corners |
 
 The 2 V/V gain maps the sensor's nominal voltage range to 0–2.4 V and leaves 0.9 V from its upper endpoint to the reference rail. Ideal DC gain is checked by sweeping the sensor source over its range. Practical output swing, ADC input current and settling require device-specific validation.
 
@@ -82,6 +82,15 @@ A separate [transient SPICE circuit](spice/adc_acquisition.cir) investigates an 
 | Max voltage difference over the trace | 1.783 μV | — | ≤ 10 μV |
 
 The conditional track study passes; its complete trace is in [acquisition.csv](results/acquisition.csv). Actual ADC input and driver settling parameters must be selected and verified on the implemented circuit. The front-end's slower RC signal response and a practical amplifier's finite bandwidth, output impedance and stability can add error beyond this simplified acquisition path.
+
+The nominal settling result leaves less margin when track-path parameters vary. An independent ±20% tolerance on the assumed total track resistance (800–1200 Ω) and sample capacitance (16–24 pF) gives a worst-case time constant of 28.8 ns. Its calculated half-LSB settling time is 250.34 ns. The original 200 ns track interval fails the high-R/high-C corner with 2.872 LSB of residual error. A revised 280 ns interval is verified against all four independent R/C corner combinations.
+
+| Corner result | Original 200 ns | Revised 280 ns |
+|---|---:|---:|
+| Passing R/C corner cases | 3/4 | 4/4 |
+| Worst residual error | 2.872 LSB | 0.179 LSB |
+
+Both intervals are simulated at every corner and compared with the closed-form RC response. The [corner measurements](results/acquisition_corners.csv) retain the failing original case and quantify the improved timing margin. The revised interval is a conditional design choice for the assumed resistance/capacitance limits, so selection of an actual ADC and amplifier still requires their electrical specifications and board measurements.
 
 ## Reproduce
 
