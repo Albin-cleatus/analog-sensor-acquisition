@@ -1,6 +1,6 @@
 # Analog sensor acquisition and anti-alias filter study
 
-[![Analog verification](https://github.com/Albin-cleatus/trial-4/actions/workflows/verify.yml/badge.svg)](https://github.com/Albin-cleatus/trial-4/actions/workflows/verify.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Analog verification](https://github.com/Albin-cleatus/analog-sensor-acquisition/actions/workflows/verify.yml/badge.svg)](https://github.com/Albin-cleatus/analog-sensor-acquisition/actions/workflows/verify.yml) [![MIT License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 A two-pole analog low-pass front-end design for a slow sensor sampled by a 4 ksample/s ADC. The project compares a SPICE circuit against its closed-form complex transfer function at the nominal component values and all 32 tolerance corners. It demonstrates circuit design, sampling constraints, tolerance analysis and reproducible verification.
 
@@ -90,8 +90,8 @@ Install Python 3.12 and ngspice (Ubuntu or WSL):
 ```bash
 sudo apt-get update
 sudo apt-get install -y ngspice python3-venv
-git clone https://github.com/Albin-cleatus/trial-4.git
-cd trial-4
+git clone https://github.com/Albin-cleatus/analog-sensor-acquisition.git
+cd analog-sensor-acquisition
 python3 -m unittest discover -s tests -v
 python3 verify.py --output verified
 ```
