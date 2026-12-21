@@ -26,5 +26,17 @@
     "analytical_residual_lsb": 0.13524226349600765,
     "maximum_waveform_error_v": 1.782852288023662e-06,
     "pass": true
+  },
+  "adc_acquisition_corner_study": {
+    "corners": 4,
+    "independent_r_c_tolerance_fraction": 0.2,
+    "baseline_track_s": 2e-07,
+    "revised_track_s": 2.8e-07,
+    "worst_half_lsb_time_s": 2.5034283694542966e-07,
+    "baseline_worst_residual_lsb": 2.871581478787751,
+    "baseline_passed": 3,
+    "revised_worst_residual_lsb": 0.17854836363602028,
+    "revised_passed": 4,
+    "pass": true
   }
 }

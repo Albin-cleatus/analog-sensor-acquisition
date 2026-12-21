@@ -5,7 +5,7 @@ import unittest
 from verify import (ADC_LSB_V, GAIN, MAX_ALIAS_LSB, MAX_COMPLEX_ERROR, MAX_DC_ERROR_V,
                     MAX_PASSBAND_LOSS_DB, MIN_NYQUIST_ATTENUATION_DB, NOMINAL,
                     acquisition_response, attenuation_db, corners, response, verify,
-                    verify_acquisition)
+                    verify_acquisition, verify_acquisition_corners)
 
 
 class AnalyticTests(unittest.TestCase):
@@ -62,6 +62,20 @@ class SpiceTests(unittest.TestCase):
         self.assertLess(summary["analytical_half_lsb_time_s"], summary["track_time_s"])
         self.assertLessEqual(summary["simulated_residual_lsb"], 0.5)
         self.assertAlmostEqual(summary["simulated_residual_lsb"], summary["analytical_residual_lsb"], places=5)
+        self.assertTrue(summary["pass"])
+
+    def test_acquisition_independent_r_c_corner_study(self):
+        summary, rows = verify_acquisition_corners()
+        self.assertEqual(summary["corners"], 4)
+        self.assertEqual({row["case"] for row in rows}, {"LL", "LH", "HL", "HH"})
+        self.assertEqual(max(rows, key=lambda row: row["baseline_residual_lsb"])["case"], "HH")
+        self.assertGreater(summary["baseline_worst_residual_lsb"], 0.5)
+        self.assertLess(summary["worst_half_lsb_time_s"], summary["revised_track_s"])
+        self.assertLessEqual(summary["revised_worst_residual_lsb"], 0.5)
+        self.assertEqual(summary["revised_passed"], 4)
+        for row in rows:
+            self.assertAlmostEqual(row["baseline_residual_lsb"], row["baseline_analytical_residual_lsb"], places=3)
+            self.assertAlmostEqual(row["revised_residual_lsb"], row["revised_analytical_residual_lsb"], places=3)
         self.assertTrue(summary["pass"])
 
 
